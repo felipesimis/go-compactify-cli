@@ -25,6 +25,9 @@ func (suite *RootTestSuite) SetupTest() {
 	suite.configName = "config.yaml"
 	suite.Require().NoError(os.Chdir(tmpDir))
 
+	suite.T().Setenv("HOME", tmpDir)
+	suite.T().Setenv("USERPROFILE", tmpDir)
+
 	for _, env := range os.Environ() {
 		if strings.HasPrefix(env, "COMPACTIFY_") {
 			parts := strings.SplitN(env, "=", 2)[0]
@@ -138,6 +141,36 @@ func (suite *RootTestSuite) TestShould_PrintError_When_ConfigFileIsCorrupted() {
 	suite.NoError(err)
 	suite.Contains(buf.String(), "Error reading config file")
 	suite.Contains(buf.String(), "yaml: line 1")
+}
+
+func (suite *RootTestSuite) TestShould_PrintConfigFile_When_SuccessfullyLoaded() {
+	configContent := "concurrency: 4\ninput: ./fake-dir\n"
+	suite.Require().NoError(os.WriteFile(suite.configName, []byte(configContent), 0644))
+
+	buf := new(bytes.Buffer)
+	suite.rootCmd.SetOut(buf)
+	suite.rootCmd.SetErr(buf)
+
+	suite.rootCmd.SetArgs([]string{"dummy"})
+	err := suite.rootCmd.Execute()
+	suite.NoError(err)
+
+	output := buf.String()
+	suite.Contains(output, "Using config file:")
+	suite.Contains(output, suite.configName)
+}
+
+func (suite *RootTestSuite) TestShould_NotPrintConfigFile_When_NoConfigFileIsUsed() {
+	buf := new(bytes.Buffer)
+	suite.rootCmd.SetOut(buf)
+	suite.rootCmd.SetErr(buf)
+
+	suite.rootCmd.SetArgs([]string{"dummy", "--input", "./fake-dir"})
+	err := suite.rootCmd.Execute()
+	suite.NoError(err)
+
+	output := buf.String()
+	suite.NotContains(output, "Using config file:")
 }
 
 func captureOutput(f func() error) (string, error) {
