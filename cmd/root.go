@@ -182,5 +182,8 @@ func initConfig(cmd *cobra.Command) {
 		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
 			fmt.Fprintf(cmd.OutOrStderr(), "%s: %v\n", ui.Error("Error reading config file"), err)
 		}
+	} else {
+		msg := fmt.Sprintf("Using config file: %s", viper.ConfigFileUsed())
+		fmt.Fprintf(cmd.OutOrStderr(), "%s", ui.Info(msg))
 	}
 }
