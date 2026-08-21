@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"path/filepath"
+	"runtime/pprof"
 	"strings"
 	"testing"
 
@@ -125,6 +127,95 @@ func (suite *RootTestSuite) TestShould_LoadSpecificConfigFile_When_ConfigFlagIsP
 
 	cfg := loadAppConfig()
 	suite.Equal(5, cfg.Concurrency, "should load concurrency from specified config file")
+}
+
+func (suite *RootTestSuite) TestShould_ReturnError_When_CPUProfileCreateFails() {
+	badPath := filepath.Join(suite.T().TempDir(), "nonexistent_dir", "cpu.prof")
+
+	suite.rootCmd.SetArgs([]string{"dummy", "--input", "./fake-dir", "--cpuprofile", badPath})
+	err := suite.rootCmd.Execute()
+
+	suite.Error(err)
+	suite.Contains(err.Error(), "could not create CPU profile")
+}
+
+func (suite *RootTestSuite) TestShould_ReturnError_When_CPUProfileAlreadyRunning() {
+	tempProf, err := os.CreateTemp("", "ghost.prof")
+	suite.Require().NoError(err)
+	defer os.Remove(tempProf.Name())
+
+	err = pprof.StartCPUProfile(tempProf)
+	suite.Require().NoError(err)
+	defer pprof.StopCPUProfile()
+
+	profFile := filepath.Join(suite.T().TempDir(), "cpu.prof")
+	suite.rootCmd.SetArgs([]string{"dummy", "--input", "./fake-dir", "--cpuprofile", profFile})
+
+	err = suite.rootCmd.Execute()
+
+	suite.Error(err)
+	suite.Contains(err.Error(), "could not start CPU profile")
+}
+
+func (suite *RootTestSuite) TestPersistentPreRunE_ShouldStopCPUProfile_When_ValidationFails() {
+	profFile := filepath.Join(suite.T().TempDir(), "cpu-defer.prof")
+	suite.rootCmd.SetArgs([]string{"dummy", "--cpuprofile", profFile})
+
+	err := suite.rootCmd.Execute()
+	suite.Error(err)
+	suite.Contains(err.Error(), "required flag \"input\"")
+}
+
+func (suite *RootTestSuite) TestPersistentPostRun_ShouldStopAndCloseCPUProfile() {
+	cmd := NewRootCmd()
+	tempProf, _ := os.CreateTemp("", "postrun.prof")
+	defer os.Remove(tempProf.Name())
+
+	cpuProfileFile = tempProf
+	pprof.StartCPUProfile(tempProf)
+
+	cmd.PersistentPostRun(cmd, []string{})
+
+	_, err := tempProf.Write([]byte("test"))
+	suite.Error(err, "file should be closed by PersistentPostRun")
+}
+
+func (suite *RootTestSuite) TestExecute_ShouldCreateMemProfile_When_FlagIsProvided() {
+	profFile := filepath.Join(suite.T().TempDir(), "mem.prof")
+
+	oldArgs := os.Args
+	os.Args = []string{"compactify", "help", "--memprofile", profFile}
+	defer func() { os.Args = oldArgs }()
+
+	_, err := captureOutput(Execute)
+	suite.NoError(err)
+
+	info, err := os.Stat(profFile)
+	suite.NoError(err, "Memory profile file should be created")
+	suite.Greater(info.Size(), int64(0), "Memory profile should not be empty")
+}
+
+func (suite *RootTestSuite) TestExecute_ShouldPrintError_When_MemProfileCreateFails() {
+	badPath := filepath.Join(suite.T().TempDir(), "nonexistent_dir", "mem.prof")
+
+	oldArgs := os.Args
+	os.Args = []string{"compactify", "help", "--memprofile", badPath}
+	defer func() { os.Args = oldArgs }()
+
+	oldStderr := os.Stderr
+	r, w, _ := os.Pipe()
+	os.Stderr = w
+
+	err := Execute()
+
+	w.Close()
+	os.Stderr = oldStderr
+
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(r)
+
+	suite.NoError(err)
+	suite.Contains(buf.String(), "Error creating memory profile file")
 }
 
 func (suite *RootTestSuite) TestShould_PrintError_When_ConfigFileIsCorrupted() {
