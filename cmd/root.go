@@ -20,13 +20,58 @@ import (
 	"github.com/spf13/viper"
 )
 
-var (
-	Version        = "dev"
-	cfgFile        string
-	cpuProfileFile *os.File
-)
+var Version = "dev"
 
-func NewRootCmd() *cobra.Command {
+type RootCommand struct {
+	*cobra.Command
+	cpuProfile *os.File
+}
+
+func (root *RootCommand) Execute() error {
+	_, err := root.ExecuteC()
+	return err
+}
+
+func (root *RootCommand) ExecuteContext(ctx context.Context) error {
+	_, err := root.ExecuteContextC(ctx)
+	return err
+}
+
+func (root *RootCommand) ExecuteC() (*cobra.Command, error) {
+	return root.ExecuteContextC(root.Context())
+}
+
+func (root *RootCommand) ExecuteContextC(ctx context.Context) (*cobra.Command, error) {
+	defer root.stopCPUProfile()
+	return root.Command.ExecuteContextC(ctx)
+}
+
+func (root *RootCommand) startCPUProfile(path string) error {
+	file, err := os.Create(path)
+	if err != nil {
+		return fmt.Errorf("could not create CPU profile: %w", err)
+	}
+	if err := pprof.StartCPUProfile(file); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("could not start CPU profile: %w", err)
+	}
+	root.cpuProfile = file
+	return nil
+}
+
+func (root *RootCommand) stopCPUProfile() {
+	if root.cpuProfile == nil {
+		return
+	}
+	pprof.StopCPUProfile()
+	if err := root.cpuProfile.Close(); err != nil {
+		fmt.Fprintf(root.ErrOrStderr(), "Error closing CPU profile: %v\n", err)
+	}
+	root.cpuProfile = nil
+}
+
+func NewRootCmd() *RootCommand {
+	root := &RootCommand{}
 	defaultWorkers := runtime.NumCPU()
 
 	cmd := &cobra.Command{
@@ -35,7 +80,7 @@ func NewRootCmd() *cobra.Command {
 		Long:          `Compactify is your complete solution for optimizing images. With fast and intuitive commands, you can easily compress, resize, and convert your images, saving time and space.`,
 		Version:       Version,
 		SilenceErrors: true,
-		PersistentPreRunE: func(cmd *cobra.Command, args []string) (err error) {
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			initConfig(cmd)
 
 			if bindErr := viper.BindPFlags(cmd.Flags()); bindErr != nil {
@@ -43,23 +88,10 @@ func NewRootCmd() *cobra.Command {
 			}
 
 			if cpuProfile, _ := cmd.Flags().GetString("cpuprofile"); cpuProfile != "" {
-				cpuProfileFile, err = os.Create(cpuProfile)
-				if err != nil {
-					return fmt.Errorf("could not create CPU profile: %v", err)
-				}
-				if err := pprof.StartCPUProfile(cpuProfileFile); err != nil {
-					_ = cpuProfileFile.Close()
-					cpuProfileFile = nil
-					return fmt.Errorf("could not start CPU profile: %v", err)
+				if err := root.startCPUProfile(cpuProfile); err != nil {
+					return err
 				}
 			}
-
-			defer func() {
-				if err != nil && cpuProfileFile != nil {
-					pprof.StopCPUProfile()
-					cpuProfileFile.Close()
-				}
-			}()
 
 			isHelp := cmd.Name() == "help" || cmd.Flags().Changed("help")
 			isInit := cmd.Name() == "init"
@@ -70,8 +102,7 @@ func NewRootCmd() *cobra.Command {
 
 			cfg := loadAppConfig()
 			if cfg.InputDir == "" {
-				err = errors.New("required flag \"input\" (-i) not set")
-				return err
+				return errors.New("required flag \"input\" (-i) not set")
 			}
 
 			if cfg.Concurrency > defaultWorkers*2 {
@@ -79,15 +110,10 @@ func NewRootCmd() *cobra.Command {
 			}
 			return nil
 		},
-		PersistentPostRun: func(cmd *cobra.Command, args []string) {
-			if cpuProfileFile != nil {
-				pprof.StopCPUProfile()
-				cpuProfileFile.Close()
-			}
-		},
 	}
+	root.Command = cmd
 
-	cmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is ./config.yaml or $HOME/.config/compactify/config.yaml)")
+	cmd.PersistentFlags().String("config", "", "config file (default is ./config.yaml or $HOME/.config/compactify/config.yaml)")
 	cmd.PersistentFlags().IntP("concurrency", "c", defaultWorkers, "Maximum number of images to process in parallel")
 	cmd.PersistentFlags().StringP("input", "i", "", "Input directory containing images to process")
 	cmd.PersistentFlags().StringP("output", "o", "", "Output directory (default: auto-creates sibling directory)")
@@ -108,7 +134,7 @@ func NewRootCmd() *cobra.Command {
 		fmt.Fprintf(cmd.ErrOrStderr(), "%s: %v\n", ui.Error("Error binding persistent flags"), err)
 	}
 
-	return cmd
+	return root
 }
 
 func Execute() error {
@@ -161,7 +187,7 @@ func Execute() error {
 }
 
 func initConfig(cmd *cobra.Command) {
-	if cfgFile != "" {
+	if cfgFile, _ := cmd.Flags().GetString("config"); cfgFile != "" {
 		viper.SetConfigFile(cfgFile)
 	} else {
 		viper.AddConfigPath(".")
@@ -180,7 +206,10 @@ func initConfig(cmd *cobra.Command) {
 
 	if err := viper.ReadInConfig(); err != nil {
 		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
-			fmt.Fprintf(cmd.OutOrStderr(), "%s: %v\n", ui.Error("Error reading config file"), err)
+			fmt.Fprintf(cmd.ErrOrStderr(), "%s: %v\n", ui.Error("Error reading config file"), err)
 		}
+	} else {
+		msg := fmt.Sprintf("Using config file: %s", viper.ConfigFileUsed())
+		fmt.Fprintf(cmd.ErrOrStderr(), "%s", ui.Info(msg))
 	}
 }
