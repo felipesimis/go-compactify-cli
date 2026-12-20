@@ -235,46 +235,32 @@ func resolveImageDestination(file filesystem.FileInfo, outputDir string, modifie
 func RenderProcessSummary(r *utils.Result) string {
 	items := []ui.Item{
 		{Label: "Time", Value: r.ElapsedTime.Round(time.Millisecond).String()},
-		{Label: "Total", Value: fmt.Sprintf("%d images", r.TotalImages)},
+		{Label: "Total", Value: ui.FormatImageCount(int(r.TotalImages))},
 	}
 
 	if r.SkippedImages > 0 {
 		items = append(items, ui.Item{
 			Label: "Skipped",
-			Value: fmt.Sprintf("%d", r.SkippedImages),
+			Value: ui.FormatImageCount(int(r.SkippedImages)),
 		})
 	}
 
 	if len(r.Errors) > 0 {
-		items = append(items, ui.Item{Label: "Failed", Value: fmt.Sprint(len(r.Errors))})
+		items = append(items, ui.Item{Label: "Failed", Value: ui.FormatImageCount(len(r.Errors))})
 	}
 	if r.CancelledImages > 0 {
-		items = append(items, ui.Item{Label: "Cancelled", Value: fmt.Sprint(r.CancelledImages)})
+		items = append(items, ui.Item{Label: "Cancelled", Value: ui.FormatImageCount(int(r.CancelledImages))})
 	}
 
 	left := ui.Panel{
 		Title: "OPERATION",
 		Items: append(items, ui.Item{
 			Label: "Processed",
-			Value: fmt.Sprintf("%d", r.ProcessedImages),
+			Value: ui.FormatImageCount(int(r.ProcessedImages)),
 		}),
 	}
 
-	toMB := func(b int64) float64 { return float64(b) / bytesInMb }
-	reduction := "N/A"
-	if r.OriginalBytes > 0 {
-		reduction = fmt.Sprintf("%.2f%%", r.ReductionRatio)
-	}
-	right := ui.Panel{
-		Title: "IMPACT",
-		Items: []ui.Item{
-			{Label: "Original", Value: fmt.Sprintf("%.2f MB", toMB(r.OriginalBytes)), IsHighlighted: false},
-			{Label: "After", Value: fmt.Sprintf("%.2f MB", toMB(r.ProcessedBytes)), IsHighlighted: false},
-			{Label: "", Value: ""},
-			{Label: "Saved", Value: fmt.Sprintf("%.2f MB", toMB(r.SavedBytes)), IsHighlighted: true},
-			{Label: "Reduction", Value: reduction, IsHighlighted: r.OriginalBytes > 0},
-		},
-	}
+	right := ui.ImpactPanel(r.OriginalBytes, r.ProcessedBytes, r.SavedBytes, r.ReductionRatio)
 
 	dashboard := ui.RenderDashboard(left, right, "OUTPUT DIRECTORY", fmt.Sprintf("📂 %s", r.OutputDirectory))
 	errors := ui.RenderErrorList(r.Errors)

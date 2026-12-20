@@ -530,7 +530,7 @@ func (suite *ProcessingTestSuite) TestRenderProcessSummary_ShouldPrintFormattedR
 			expected: []string{
 				"OPERATION", "IMPACT", "OUTPUT DIRECTORY",
 				"10 images", "0", "10",
-				"10.00 MB", "5.00 MB", "50.00%",
+				"10.00 MiB", "5.00 MiB", "50.00%",
 				"output",
 			},
 			notExpected: []string{

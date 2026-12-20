@@ -30,10 +30,11 @@ var (
 	styleCalloutIcon = lipgloss.NewStyle().Bold(true).MarginRight(2)
 	styleCalloutText = lipgloss.NewStyle()
 
-	styleTitle = lipgloss.NewStyle().Foreground(colorAccent).Bold(true).MarginBottom(1)
-	styleLabel = lipgloss.NewStyle().Foreground(colorDimText).Width(12)
-	styleValue = lipgloss.NewStyle().Foreground(colorWhiteText).Bold(true)
-	styleHero  = lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
+	styleTitle  = lipgloss.NewStyle().Foreground(colorAccent).Bold(true).MarginBottom(1)
+	styleLabel  = lipgloss.NewStyle().Foreground(colorDimText).Width(12)
+	styleValue  = lipgloss.NewStyle().Foreground(colorWhiteText).Bold(true)
+	styleHero   = lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
+	styleGrowth = lipgloss.NewStyle().Foreground(colorWarnBorder).Bold(true)
 
 	styleDivider     = lipgloss.NewStyle().Foreground(colorSubtle)
 	styleFooterTitle = styleTitle.MarginTop(1)

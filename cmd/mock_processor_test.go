@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/felipesimis/go-compactify-cli/internal/filesystem"
 	"github.com/felipesimis/go-compactify-cli/internal/image"
 	"github.com/felipesimis/go-compactify-cli/internal/validation"
@@ -107,10 +108,17 @@ func AssertImageProcessed(suite *suite.Suite, config *TestConfig, expectedOutput
 		_, err := os.Stat(expectedOutputFile)
 		suite.NoError(err)
 	}
-	output := config.OutBuf.String()
+
+	output := ansi.Strip(config.OutBuf.String())
 	suite.Contains(output, expectedOutputDir)
-	expectedCountStr := fmt.Sprintf("%d images", len(filenames))
-	suite.Contains(output, expectedCountStr)
+
+	count := len(filenames)
+	unit := "images"
+	if count == 1 {
+		unit = "image"
+	}
+
+	suite.Regexp(fmt.Sprintf(`\bProcessed\s+%d %s\b`, count, unit), output)
 }
 
 func AssertEncodingFlagsBehaviors(suite *suite.Suite, cmdFactory func(filesystem.FileSystem, image.ProcessorFactory) *cobra.Command, validBaseArgs ...string) {

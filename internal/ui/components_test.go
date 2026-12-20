@@ -67,7 +67,7 @@ type PanelTestSuite struct {
 func (s *PanelTestSuite) TestRenderPanel_ShouldIncludeAllText_WhenProvidedWithValidPanel() {
 	panel := Panel{
 		Title: "Test Title",
-		Items: []Item{{"Label", "Value", false}},
+		Items: []Item{{"Label", "Value", Neutral}},
 	}
 
 	cleanResult := lipgloss.Sprint(RenderPanel(panel))
@@ -80,7 +80,7 @@ func (s *PanelTestSuite) TestRenderPanel_ShouldIncludeAllText_WhenProvidedWithVa
 func (s *PanelTestSuite) TestRenderPanel_ShouldHighlightValue_WhenItemIsHighlighted() {
 	panel := Panel{
 		Title: "Test Title",
-		Items: []Item{{"Label", "Value", true}},
+		Items: []Item{{"Label", "Value", Positive}},
 	}
 
 	rawResult := RenderPanel(panel)
@@ -89,7 +89,7 @@ func (s *PanelTestSuite) TestRenderPanel_ShouldHighlightValue_WhenItemIsHighligh
 
 func (s *PanelTestSuite) TestRenderPanel_ShouldApplyValueStyle_WhenItemIsNotHighlighted() {
 	panel := Panel{
-		Items: []Item{{"Label", "Value", false}},
+		Items: []Item{{"Label", "Value", Neutral}},
 	}
 
 	rawResult := RenderPanel(panel)
@@ -105,8 +105,8 @@ type DashboardTestSuite struct {
 }
 
 func (s *DashboardTestSuite) TestRenderDashboard_ShouldAlignPanelsHorizontally_WhenTwoPanelsAreProvided() {
-	left := Panel{Title: "Left Panel", Items: []Item{{"L1", "Value1", false}}}
-	right := Panel{Title: "Right Panel", Items: []Item{{"R1", "Value2", false}}}
+	left := Panel{Title: "Left Panel", Items: []Item{{"L1", "Value1", Neutral}}}
+	right := Panel{Title: "Right Panel", Items: []Item{{"R1", "Value2", Neutral}}}
 
 	rawResult := RenderDashboard(left, right, "", "")
 	cleanResult := lipgloss.Sprint(rawResult)
@@ -237,4 +237,18 @@ func (s *ErrorListTestSuite) TestRenderErrorList_ShouldApplyHierarchy_WhenPathIs
 
 func TestErrorListTestSuite(t *testing.T) {
 	suite.Run(t, new(ErrorListTestSuite))
+}
+
+func (s *PanelTestSuite) TestImpactPanelGrowth() {
+	panel := ImpactPanel(1024, 2048, -1024, -100)
+	s.Equal(Warning, panel.Items[3].Tone)
+	s.Contains(RenderPanel(panel), styleGrowth.Render("100.00%"))
+}
+
+func (s *PanelTestSuite) TestImpactPanelSmallSavings() {
+	panel := ImpactPanel(1048576, 1048575, 1, 100.0/1048576)
+	s.Equal(Positive, panel.Items[3].Tone)
+	s.Equal("1 B", panel.Items[3].Value)
+	s.Equal("<0.01%", panel.Items[4].Value)
+	s.Equal("1.00 MiB", panel.Items[1].Value)
 }

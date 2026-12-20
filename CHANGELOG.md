@@ -9,6 +9,9 @@
 ### ✨ Features
 - **Configuration Transparency**: Display the active configuration file path when successfully loaded, making configuration discovery more transparent.
 - **Detailed Processing Summary**: Introduced separate `Failed` and `Cancelled` counters to distinguish processing failures and interruptions from intentionally skipped files.
+- **Dynamic Size Formatting**: Automatically display file sizes using IEC units from bytes to EiB.
+- **Semantic Impact Indicators**: Distinguish storage savings, file size increases and unchanged results with appropriate labels and colors.
+- **Image Count Pluralization**: Improve grammatical consistency across processing summary counters.
 
 ### 🛠 Engineering & Architecture
 - **Buffer Pool Tuning**: Optimized the `sync.Pool` memory recycle threshold to 30MB, preventing premature buffer discards and ensuring high-performance execution during heavy batch processing.
@@ -21,6 +24,8 @@
 - **Context-Aware Batch Processing**: Introduced `RunFileBatchContext` while preserving compatibility with the existing `RunFileBatch` function.
 - **Regression Coverage**: Added eight end-to-end scenarios covering batch outcomes, write failures, existing files and process interruption.
 - **Recursive Test Reliability**: Improved recursive output isolation tests using real image fixtures and output validation.
+- **UI Formatting**: Centralize size formatting and impact panel construction within `internal/ui`.
+- **Semantic Styling**: Replace boolean highlighting with typed visual tones.
 
 ### 🐛 Bug Fixes
 - **CPU Profiling Lifecycle**: Ensure CPU profiling is stopped and its file is closed even when command execution or validation fails.
@@ -29,6 +34,8 @@
 - **Exit Code Propagation**: Processing failures now return a non-zero exit code, allowing scripts and CI pipelines to detect unsuccessful operations.
 - **Cancellation Handling**: Stop scheduling new files after cancellation and avoid reporting individual cancellation errors for remaining files.
 - **Invalid Reduction Metrics**: Display `N/A` instead of misleading reduction percentages when no images are successfully processed.
+- **Small File Precision**: Prevent misleading `0.00 MB` and `-0.00 MB` values for small files.
+- **Growth Reporting**: Replace negative savings and reduction percentages with explicit growth indicators.
 
 ## [2.0.0] - 2026-07-28
 
