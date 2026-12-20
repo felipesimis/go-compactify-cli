@@ -2,12 +2,24 @@
 
 ## [Unreleased]
 
+### ⚠️ Breaking Changes
+- **Go API**: `NewRootCmd()` now returns `*RootCommand`, which embeds `*cobra.Command`, instead of returning `*cobra.Command` directly.
+
+### ✨ Features
+- **Configuration Transparency**: Display the active configuration file path when successfully loaded, making configuration discovery more transparent.
+
 ### 🛠 Engineering & Architecture
 - **Buffer Pool Tuning**: Optimized the `sync.Pool` memory recycle threshold to 30MB, preventing premature buffer discards and ensuring high-performance execution during heavy batch processing.
 - **Docker BuildKit Optimization**: Injected cache mounts (`--mount=type=cache`) in the `Dockerfile` to drastically accelerate subsequent container compilation times.
 - **Base Image Security Patch**: Improved the Alpine runtime environment security by forcing `apk upgrade` prior to dependency installations.
 - **CI Validation Hardening**: Added an automated `docker-build` verification step within the GitHub Actions pipeline (`ci.yaml`) to prevent broken configurations from reaching the `main` branch.
 - **Cross-Platform Makefile**: Introduced a resilient `docker-build` target to standardize local container construction across environments.
+- **CLI State Management**: Encapsulated CPU profiling state within `RootCommand` and removed the global configuration file variable.
+- **Test Reliability**: Improved environment isolation and added regression tests for CPU profiling cleanup and profile integrity.
+
+### 🐛 Bug Fixes
+- **CPU Profiling Lifecycle**: Ensure CPU profiling is stopped and its file is closed even when command execution or validation fails.
+- **Configuration Diagnostics**: Route configuration messages to stderr to preserve stdout for command output.
 
 ## [2.0.0] - 2026-07-28
 
