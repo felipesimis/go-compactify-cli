@@ -4,9 +4,11 @@
 
 ### ⚠️ Breaking Changes
 - **Go API**: `NewRootCmd()` now returns `*RootCommand`, which embeds `*cobra.Command`, instead of returning `*cobra.Command` directly.
+- **CLI Exit Codes**: Batch operations containing processing failures now return exit code `1` instead of `0`. Context cancellation returns exit code `130`.
 
 ### ✨ Features
 - **Configuration Transparency**: Display the active configuration file path when successfully loaded, making configuration discovery more transparent.
+- **Detailed Processing Summary**: Introduced separate `Failed` and `Cancelled` counters to distinguish processing failures and interruptions from intentionally skipped files.
 
 ### 🛠 Engineering & Architecture
 - **Buffer Pool Tuning**: Optimized the `sync.Pool` memory recycle threshold to 30MB, preventing premature buffer discards and ensuring high-performance execution during heavy batch processing.
@@ -16,10 +18,17 @@
 - **Cross-Platform Makefile**: Introduced a resilient `docker-build` target to standardize local container construction across environments.
 - **CLI State Management**: Encapsulated CPU profiling state within `RootCommand` and removed the global configuration file variable.
 - **Test Reliability**: Improved environment isolation and added regression tests for CPU profiling cleanup and profile integrity.
+- **Context-Aware Batch Processing**: Introduced `RunFileBatchContext` while preserving compatibility with the existing `RunFileBatch` function.
+- **Regression Coverage**: Added eight end-to-end scenarios covering batch outcomes, write failures, existing files and process interruption.
+- **Recursive Test Reliability**: Improved recursive output isolation tests using real image fixtures and output validation.
 
 ### 🐛 Bug Fixes
 - **CPU Profiling Lifecycle**: Ensure CPU profiling is stopped and its file is closed even when command execution or validation fails.
 - **Configuration Diagnostics**: Route configuration messages to stderr to preserve stdout for command output.
+- **Processing Result Accuracy**: Fixed incorrect compression statistics by accounting for image sizes only after successful processing and file writes.
+- **Exit Code Propagation**: Processing failures now return a non-zero exit code, allowing scripts and CI pipelines to detect unsuccessful operations.
+- **Cancellation Handling**: Stop scheduling new files after cancellation and avoid reporting individual cancellation errors for remaining files.
+- **Invalid Reduction Metrics**: Display `N/A` instead of misleading reduction percentages when no images are successfully processed.
 
 ## [2.0.0] - 2026-07-28
 
