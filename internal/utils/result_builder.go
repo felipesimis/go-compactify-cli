@@ -24,6 +24,7 @@ type Result struct {
 	ElapsedTime     time.Duration
 	TotalImages     uint32
 	SkippedImages   uint32
+	CancelledImages uint32
 	ProcessedImages uint32
 	OriginalBytes   int64
 	ProcessedBytes  int64
