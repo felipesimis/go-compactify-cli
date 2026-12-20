@@ -1,6 +1,7 @@
 package processing
 
 import (
+	"context"
 	"fmt"
 	"runtime"
 	"sync"
@@ -41,6 +42,10 @@ type FileBatchConfig struct {
 }
 
 func RunFileBatch(config FileBatchConfig) []error {
+	return RunFileBatchContext(context.Background(), config)
+}
+
+func RunFileBatchContext(ctx context.Context, config FileBatchConfig) []error {
 	concurrency := config.Concurrency
 	if concurrency <= 0 {
 		concurrency = runtime.NumCPU()
@@ -59,9 +64,18 @@ func RunFileBatch(config FileBatchConfig) []error {
 		close(errDone)
 	}(errChan)
 
+schedule:
 	for _, file := range config.Files {
+		select {
+		case <-ctx.Done():
+			break schedule
+		case sem <- struct{}{}:
+		}
+		if ctx.Err() != nil {
+			<-sem
+			break
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(file filesystem.FileInfo, sendErr chan<- error) {
 			defer func() {
 				<-sem

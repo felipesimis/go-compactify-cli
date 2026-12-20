@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -42,6 +43,9 @@ type OperationConfig struct {
 }
 
 func RunOperation(app AppConfig, config OperationConfig) error {
+	if config.Ctx == nil {
+		config.Ctx = context.Background()
+	}
 	if app.DryRun {
 		config.FileSystem = filesystem.NewDryRunFileSystem(config.FileSystem)
 		fmt.Fprintln(config.Out, ui.Warn("DRY-RUN MODE: No files will be modified or created on disk."))
@@ -72,7 +76,11 @@ func RunOperation(app AppConfig, config OperationConfig) error {
 	progressBar := progress.NewProgressBar(config.Out, len(files), app.Concurrency, config.ProgressBarMessage)
 
 	wrappedProcessor := func(task processing.FileTask) error {
-		return config.ProcessorFunc(config.Ctx, task, stats)
+		err := config.ProcessorFunc(config.Ctx, task, stats)
+		if cause := config.Ctx.Err(); cause != nil && errors.Is(err, cause) {
+			return nil
+		}
+		return err
 	}
 	fileBatchConfig := processing.FileBatchConfig{
 		Files:       files,
@@ -83,8 +91,13 @@ func RunOperation(app AppConfig, config OperationConfig) error {
 		Handler:     wrappedProcessor,
 		Concurrency: app.Concurrency,
 	}
-	processErrors := processing.RunFileBatch(fileBatchConfig)
-	progressBar.Finish()
+	processErrors := processing.RunFileBatchContext(config.Ctx, fileBatchConfig)
+	cancelErr := config.Ctx.Err()
+	if cancelErr == nil {
+		progressBar.Finish()
+	} else {
+		fmt.Fprintln(config.Out)
+	}
 	totalImages := uint32(len(files))
 	resultBuilder.SetTotalImages(totalImages).
 		SetSkippedImages(stats.SkippedImages.Load()).
@@ -94,8 +107,20 @@ func RunOperation(app AppConfig, config OperationConfig) error {
 		SetProcessedBytes(stats.FinalSize.Load()).
 		SetErrors(processErrors)
 	result := resultBuilder.Build()
+	if cancelErr != nil {
+		finished := result.ProcessedImages + result.SkippedImages + uint32(len(processErrors))
+		if finished < totalImages {
+			result.CancelledImages = totalImages - finished
+		}
+	}
 	fmt.Fprintln(config.Out, RenderProcessSummary(result))
 
+	if cancelErr != nil {
+		return cancelErr
+	}
+	if len(processErrors) > 0 {
+		return fmt.Errorf("processing failed for %d of %d files", len(processErrors), totalImages)
+	}
 	return nil
 }
 
@@ -110,7 +135,6 @@ func HandleImageProcessing(
 ) error {
 	select {
 	case <-ctx.Done():
-		stats.SkippedImages.Add(1)
 		return ctx.Err()
 	default:
 	}
@@ -138,19 +162,16 @@ func HandleImageProcessing(
 
 	file, err := task.FS.OpenFile(task.File.Path)
 	if err != nil {
-		stats.SkippedImages.Add(1)
 		return err
 	}
 	defer file.Close()
 
 	_, err = io.Copy(buf, file)
 	if err != nil {
-		stats.SkippedImages.Add(1)
 		return err
 	}
 
 	imgBytes := buf.Bytes()
-	stats.InitialSize.Add(uint64(len(imgBytes)))
 
 	finalOpts := append([]image.ProcessOption{}, opts...)
 	finalOpts = append(finalOpts, buildAppOptions(appConfig)...)
@@ -158,22 +179,20 @@ func HandleImageProcessing(
 	processor := processorFactory(imgBytes)
 	newImg, err := processor.Process(finalOpts...)
 	if err != nil {
-		stats.SkippedImages.Add(1)
 		return err
 	}
 
 	destDir := filepath.Dir(outputPath)
 	if err := task.FS.CreateDir(destDir); err != nil {
-		stats.SkippedImages.Add(1)
 		return err
 	}
 
 	err = task.FS.WriteFile(outputPath, newImg)
 	if err != nil {
-		stats.SkippedImages.Add(1)
 		return err
 	}
 
+	stats.InitialSize.Add(uint64(len(imgBytes)))
 	stats.FinalSize.Add(uint64(len(newImg)))
 	stats.ProcessedImages.Add(1)
 	return nil
@@ -226,6 +245,13 @@ func RenderProcessSummary(r *utils.Result) string {
 		})
 	}
 
+	if len(r.Errors) > 0 {
+		items = append(items, ui.Item{Label: "Failed", Value: fmt.Sprint(len(r.Errors))})
+	}
+	if r.CancelledImages > 0 {
+		items = append(items, ui.Item{Label: "Cancelled", Value: fmt.Sprint(r.CancelledImages)})
+	}
+
 	left := ui.Panel{
 		Title: "OPERATION",
 		Items: append(items, ui.Item{
@@ -235,6 +261,10 @@ func RenderProcessSummary(r *utils.Result) string {
 	}
 
 	toMB := func(b int64) float64 { return float64(b) / bytesInMb }
+	reduction := "N/A"
+	if r.OriginalBytes > 0 {
+		reduction = fmt.Sprintf("%.2f%%", r.ReductionRatio)
+	}
 	right := ui.Panel{
 		Title: "IMPACT",
 		Items: []ui.Item{
@@ -242,7 +272,7 @@ func RenderProcessSummary(r *utils.Result) string {
 			{Label: "After", Value: fmt.Sprintf("%.2f MB", toMB(r.ProcessedBytes)), IsHighlighted: false},
 			{Label: "", Value: ""},
 			{Label: "Saved", Value: fmt.Sprintf("%.2f MB", toMB(r.SavedBytes)), IsHighlighted: true},
-			{Label: "Reduction", Value: fmt.Sprintf("%.2f%%", r.ReductionRatio), IsHighlighted: true},
+			{Label: "Reduction", Value: reduction, IsHighlighted: r.OriginalBytes > 0},
 		},
 	}
 

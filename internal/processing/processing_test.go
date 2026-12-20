@@ -1,6 +1,7 @@
 package processing
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -164,4 +165,26 @@ func (suite *ProcessingTestSuite) TestRunFileBatch_ShouldUseDefaultConcurrency_W
 
 func TestProcessingTestSuite(t *testing.T) {
 	suite.Run(t, new(ProcessingTestSuite))
+}
+
+func TestRunFileBatchContextStopsScheduling(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var calls atomic.Int32
+	bar := new(MockProgressBar)
+	bar.On("Increment").Once()
+	errs := RunFileBatchContext(ctx, FileBatchConfig{
+		Files:       make([]filesystem.FileInfo, 10),
+		Concurrency: 1,
+		ProgressBar: bar,
+		Handler: func(FileTask) error {
+			calls.Add(1)
+			cancel()
+			return nil
+		},
+	})
+	if calls.Load() != 1 || len(errs) != 0 {
+		t.Fatalf("calls=%d errors=%v", calls.Load(), errs)
+	}
+	bar.AssertExpectations(t)
 }

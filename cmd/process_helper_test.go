@@ -216,7 +216,7 @@ func (suite *ProcessingTestSuite) TestRunOperation_ShouldSucceed_WhenValidInputs
 	suite.Contains(out.String(), "OUTPUT DIRECTORY")
 }
 
-func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldSkip_WhenContextCanceled() {
+func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldReturnErrorWithoutSkipping_WhenContextCanceled() {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -224,10 +224,13 @@ func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldSkip_WhenConte
 	err := HandleImageProcessing(ctx, task, stats, nil, AppConfig{}, nil)
 
 	suite.ErrorIs(err, context.Canceled)
-	suite.Equal(uint32(1), stats.SkippedImages.Load())
+	suite.Zero(stats.SkippedImages.Load())
+	suite.Zero(stats.ProcessedImages.Load())
+	suite.Zero(stats.InitialSize.Load())
+	suite.Zero(stats.FinalSize.Load())
 }
 
-func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldSkip_WhenOpenFileFails() {
+func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldReturnErrorWithoutSkipping_WhenOpenFileFails() {
 	suite.mockFS.On("Stat", mock.Anything).Return(filesystem.FileInfo{}, errors.New("not found"))
 	suite.mockFS.On("OpenFile", "test.jpg").Return(nil, errors.New("open error"))
 
@@ -235,10 +238,13 @@ func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldSkip_WhenOpenF
 	err := HandleImageProcessing(context.Background(), task, stats, nil, AppConfig{}, nil)
 
 	suite.ErrorContains(err, "open error")
-	suite.Equal(uint32(1), stats.SkippedImages.Load())
+	suite.Zero(stats.SkippedImages.Load())
+	suite.Zero(stats.ProcessedImages.Load())
+	suite.Zero(stats.InitialSize.Load())
+	suite.Zero(stats.FinalSize.Load())
 }
 
-func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldSkip_WhenReadFails() {
+func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldReturnErrorWithoutSkipping_WhenReadFails() {
 	suite.mockFS.On("Stat", mock.Anything).Return(filesystem.FileInfo{}, errors.New("not found"))
 	suite.mockFS.On("OpenFile", "test.jpg").Return(errorReader{}, nil)
 
@@ -247,10 +253,13 @@ func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldSkip_WhenReadF
 
 	suite.Error(err)
 	suite.Contains(err.Error(), "forced read error")
-	suite.Equal(uint32(1), stats.SkippedImages.Load())
+	suite.Zero(stats.SkippedImages.Load())
+	suite.Zero(stats.ProcessedImages.Load())
+	suite.Zero(stats.InitialSize.Load())
+	suite.Zero(stats.FinalSize.Load())
 }
 
-func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldSkip_WhenCreateDirFails() {
+func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldReturnErrorWithoutSkipping_WhenCreateDirFails() {
 	suite.mockFS.On("Stat", mock.Anything).Return(filesystem.FileInfo{}, errors.New("not found"))
 	suite.mockFS.On("OpenFile", "test.jpg").Return(io.NopCloser(bytes.NewReader([]byte("data"))), nil)
 	suite.mockFS.On("CreateDir", "output").Return(errors.New("create dir error"))
@@ -264,10 +273,13 @@ func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldSkip_WhenCreat
 
 	err := HandleImageProcessing(context.Background(), task, stats, fakeFactory, AppConfig{}, nil)
 	suite.ErrorContains(err, "create dir error")
-	suite.Equal(uint32(1), stats.SkippedImages.Load())
+	suite.Zero(stats.SkippedImages.Load())
+	suite.Zero(stats.ProcessedImages.Load())
+	suite.Zero(stats.InitialSize.Load())
+	suite.Zero(stats.FinalSize.Load())
 }
 
-func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldSkip_WhenWriteFileFails() {
+func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldReturnErrorWithoutSkipping_WhenWriteFileFails() {
 	suite.mockFS.On("Stat", mock.Anything).Return(filesystem.FileInfo{}, errors.New("not found"))
 	suite.mockFS.On("OpenFile", "test.jpg").Return(io.NopCloser(bytes.NewReader([]byte("data"))), nil)
 	suite.mockFS.On("CreateDir", "output").Return(nil)
@@ -281,10 +293,13 @@ func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldSkip_WhenWrite
 
 	err := HandleImageProcessing(context.Background(), task, stats, fakeFactory, AppConfig{}, nil)
 	suite.ErrorContains(err, "write error")
-	suite.Equal(uint32(1), stats.SkippedImages.Load())
+	suite.Zero(stats.SkippedImages.Load())
+	suite.Zero(stats.ProcessedImages.Load())
+	suite.Zero(stats.InitialSize.Load())
+	suite.Zero(stats.FinalSize.Load())
 }
 
-func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldSkip_WhenProcessingFails() {
+func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldReturnErrorWithoutSkipping_WhenProcessingFails() {
 	suite.mockFS.On("Stat", mock.Anything).Return(filesystem.FileInfo{}, errors.New("not found"))
 	suite.mockFS.On("OpenFile", "test.jpg").Return(io.NopCloser(bytes.NewReader([]byte("data"))), nil)
 
@@ -293,7 +308,10 @@ func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldSkip_WhenProce
 
 	err := HandleImageProcessing(context.Background(), task, stats, fakeFactory, AppConfig{}, nil)
 	suite.ErrorContains(err, "processing error")
-	suite.Equal(uint32(1), stats.SkippedImages.Load())
+	suite.Zero(stats.SkippedImages.Load())
+	suite.Zero(stats.ProcessedImages.Load())
+	suite.Zero(stats.InitialSize.Load())
+	suite.Zero(stats.FinalSize.Load())
 }
 
 func (suite *ProcessingTestSuite) TestHandleImageProcessing_ShouldSkip_WhenFileAlreadyExistsAndIsValid() {

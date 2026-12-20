@@ -292,16 +292,21 @@ func (suite *E2ETestSuite) TestCLI_ShouldFail_When_QualityIsInvalid() {
 func (suite *E2ETestSuite) TestCLI_Recursive_ShouldNotLoopInfinitely_WhenOutputIsInsideInput() {
 	inputDir := suite.T().TempDir()
 	outputDir := filepath.Join(inputDir, "output_bomb")
-	os.WriteFile(filepath.Join(inputDir, "image.jpg"), []byte("fake image data"), 0644)
+	data, err := os.ReadFile(filepath.Join("..", "..", "internal", "image", "testdata", "sample.jpeg"))
+	suite.Require().NoError(err)
+	suite.Require().NoError(os.WriteFile(filepath.Join(inputDir, "image.jpg"), data, 0644))
 
-	cmd, cancel := suite.buildCommand(5*time.Second, "", nil, "convert", "--input", inputDir, "--output", outputDir, "--format", "webp", "--recursive")
+	suite.Require().NoError(os.Mkdir(outputDir, 0755))
+	suite.Require().NoError(os.WriteFile(filepath.Join(outputDir, "existing.jpg"), data, 0644))
+
+	cmd, cancel := suite.buildCommand(5*time.Second, inputDir, nil, "convert", "--input", inputDir, "--output", outputDir, "--format", "webp", "--recursive")
 	defer cancel()
 
-	_, err := cmd.CombinedOutput()
-	suite.NoError(err)
-
-	nestedBombPath := filepath.Join(outputDir, "output_bomb")
-	suite.NoDirExists(nestedBombPath, "nested output directory was created, indicating a potential infinite loop")
+	output, err := cmd.CombinedOutput()
+	suite.Require().NoError(err, "recursive conversion failed: %s", string(output))
+	suite.assertIsValidImage(filepath.Join(outputDir, "image.webp"), "image/webp")
+	suite.NoDirExists(filepath.Join(outputDir, "output_bomb"), "output directory was scanned as input")
+	suite.NoFileExists(filepath.Join(outputDir, "existing.webp"))
 }
 
 func (suite *E2ETestSuite) TestCLI_Recursive_ShouldNotCreateDirectories_WhenNoImagesArePresent() {
