@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"bytes"
+	"compress/gzip"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,16 +18,14 @@ import (
 
 type RootTestSuite struct {
 	suite.Suite
-	oldWd      string
 	configName string
-	rootCmd    *cobra.Command
+	rootCmd    *RootCommand
 }
 
 func (suite *RootTestSuite) SetupTest() {
-	suite.oldWd, _ = os.Getwd()
 	tmpDir := suite.T().TempDir()
 	suite.configName = "config.yaml"
-	suite.Require().NoError(os.Chdir(tmpDir))
+	suite.T().Chdir(tmpDir)
 
 	suite.T().Setenv("HOME", tmpDir)
 	suite.T().Setenv("USERPROFILE", tmpDir)
@@ -33,12 +33,13 @@ func (suite *RootTestSuite) SetupTest() {
 	for _, env := range os.Environ() {
 		if strings.HasPrefix(env, "COMPACTIFY_") {
 			parts := strings.SplitN(env, "=", 2)[0]
-			os.Unsetenv(parts)
+			suite.T().Setenv(parts, "")
+			suite.Require().NoError(os.Unsetenv(parts))
 		}
 	}
 
 	viper.Reset()
-	cfgFile = ""
+	suite.T().Cleanup(viper.Reset)
 
 	suite.rootCmd = NewRootCmd()
 
@@ -49,10 +50,6 @@ func (suite *RootTestSuite) SetupTest() {
 
 	suite.rootCmd.SetOut(io.Discard)
 	suite.rootCmd.SetErr(io.Discard)
-}
-
-func (suite *RootTestSuite) TearDownTest() {
-	suite.Require().NoError(os.Chdir(suite.oldWd))
 }
 
 func (suite *RootTestSuite) TestShould_UseConcurrencyFromFile_When_NoFlagIsProvided() {
@@ -71,8 +68,7 @@ func (suite *RootTestSuite) TestShould_PrioritizeEnvVar_Over_ConfigFile() {
 	configContent := "concurrency: 4\ninput: ./fake-dir\n"
 	suite.Require().NoError(os.WriteFile(suite.configName, []byte(configContent), 0644))
 
-	os.Setenv("COMPACTIFY_CONCURRENCY", "12")
-	defer os.Unsetenv("COMPACTIFY_CONCURRENCY")
+	suite.T().Setenv("COMPACTIFY_CONCURRENCY", "12")
 
 	suite.rootCmd.SetArgs([]string{"dummy"})
 	err := suite.rootCmd.Execute()
@@ -86,8 +82,7 @@ func (suite *RootTestSuite) TestShould_PrioritizeFlag_Over_EnvVar_And_ConfigFile
 	configContent := "concurrency: 4\ninput: ./fake-dir\n"
 	suite.Require().NoError(os.WriteFile(suite.configName, []byte(configContent), 0644))
 
-	os.Setenv("COMPACTIFY_CONCURRENCY", "12")
-	defer os.Unsetenv("COMPACTIFY_CONCURRENCY")
+	suite.T().Setenv("COMPACTIFY_CONCURRENCY", "12")
 
 	suite.rootCmd.SetArgs([]string{"dummy", "--concurrency", "2"})
 	err := suite.rootCmd.Execute()
@@ -101,7 +96,7 @@ func (suite *RootTestSuite) TestShould_ReturnError_When_InputFlagIsMissing() {
 	suite.rootCmd.SetArgs([]string{"dummy"})
 	err := suite.rootCmd.Execute()
 
-	suite.Error(err)
+	suite.Require().Error(err)
 	suite.Contains(err.Error(), "required flag \"input\" (-i) not set")
 }
 
@@ -135,49 +130,80 @@ func (suite *RootTestSuite) TestShould_ReturnError_When_CPUProfileCreateFails() 
 	suite.rootCmd.SetArgs([]string{"dummy", "--input", "./fake-dir", "--cpuprofile", badPath})
 	err := suite.rootCmd.Execute()
 
-	suite.Error(err)
+	suite.Require().Error(err)
 	suite.Contains(err.Error(), "could not create CPU profile")
 }
 
 func (suite *RootTestSuite) TestShould_ReturnError_When_CPUProfileAlreadyRunning() {
-	tempProf, err := os.CreateTemp("", "ghost.prof")
-	suite.Require().NoError(err)
-	defer os.Remove(tempProf.Name())
-
-	err = pprof.StartCPUProfile(tempProf)
-	suite.Require().NoError(err)
+	suite.Require().NoError(pprof.StartCPUProfile(io.Discard))
 	defer pprof.StopCPUProfile()
 
 	profFile := filepath.Join(suite.T().TempDir(), "cpu.prof")
 	suite.rootCmd.SetArgs([]string{"dummy", "--input", "./fake-dir", "--cpuprofile", profFile})
 
-	err = suite.rootCmd.Execute()
+	err := suite.rootCmd.Execute()
 
-	suite.Error(err)
+	suite.Require().Error(err)
 	suite.Contains(err.Error(), "could not start CPU profile")
+	suite.Error(pprof.StartCPUProfile(io.Discard))
 }
 
-func (suite *RootTestSuite) TestPersistentPreRunE_ShouldStopCPUProfile_When_ValidationFails() {
-	profFile := filepath.Join(suite.T().TempDir(), "cpu-defer.prof")
-	suite.rootCmd.SetArgs([]string{"dummy", "--cpuprofile", profFile})
+func (suite *RootTestSuite) assertCPUProfileFinished(path string) {
+	suite.T().Helper()
+	suite.Nil(suite.rootCmd.cpuProfile)
+
+	err := pprof.StartCPUProfile(io.Discard)
+	pprof.StopCPUProfile()
+	suite.Require().NoError(err)
+
+	data, err := os.ReadFile(path)
+	suite.Require().NoError(err)
+	reader, err := gzip.NewReader(bytes.NewReader(data))
+	suite.Require().NoError(err)
+	defer reader.Close()
+	n, err := io.Copy(io.Discard, reader)
+	suite.Require().NoError(err)
+	suite.Positive(n)
+}
+
+func (suite *RootTestSuite) TestShould_StopCPUProfile_When_ValidationFails() {
+	path := filepath.Join(suite.T().TempDir(), "validation.prof")
+	suite.rootCmd.SetArgs([]string{"dummy", "--cpuprofile", path})
 
 	err := suite.rootCmd.Execute()
-	suite.Error(err)
-	suite.Contains(err.Error(), "required flag \"input\"")
+
+	suite.Require().ErrorContains(err, "required flag \"input\"")
+	suite.assertCPUProfileFinished(path)
 }
 
-func (suite *RootTestSuite) TestPersistentPostRun_ShouldStopAndCloseCPUProfile() {
-	cmd := NewRootCmd()
-	tempProf, _ := os.CreateTemp("", "postrun.prof")
-	defer os.Remove(tempProf.Name())
+func (suite *RootTestSuite) TestShould_StopCPUProfile_When_RunEFails() {
+	path := filepath.Join(suite.T().TempDir(), "failed.prof")
+	want := errors.New("processing failed")
+	var active *os.File
+	suite.rootCmd.AddCommand(&cobra.Command{
+		Use: "fail",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			active = suite.rootCmd.cpuProfile
+			return want
+		},
+	})
+	suite.rootCmd.SetArgs([]string{"fail", "--input", "./fake-dir", "--cpuprofile", path})
 
-	cpuProfileFile = tempProf
-	pprof.StartCPUProfile(tempProf)
+	err := suite.rootCmd.ExecuteContext(suite.T().Context())
 
-	cmd.PersistentPostRun(cmd, []string{})
+	suite.Require().ErrorIs(err, want)
+	suite.Require().NotNil(active)
+	_, err = active.Write([]byte("closed?"))
+	suite.ErrorIs(err, os.ErrClosed)
+	suite.assertCPUProfileFinished(path)
+}
 
-	_, err := tempProf.Write([]byte("test"))
-	suite.Error(err, "file should be closed by PersistentPostRun")
+func (suite *RootTestSuite) TestShould_StopCPUProfile_When_CommandSucceeds() {
+	path := filepath.Join(suite.T().TempDir(), "success.prof")
+	suite.rootCmd.SetArgs([]string{"dummy", "--input", "./fake-dir", "--cpuprofile", path})
+
+	suite.Require().NoError(suite.rootCmd.Execute())
+	suite.assertCPUProfileFinished(path)
 }
 
 func (suite *RootTestSuite) TestExecute_ShouldCreateMemProfile_When_FlagIsProvided() {
@@ -187,11 +213,10 @@ func (suite *RootTestSuite) TestExecute_ShouldCreateMemProfile_When_FlagIsProvid
 	os.Args = []string{"compactify", "help", "--memprofile", profFile}
 	defer func() { os.Args = oldArgs }()
 
-	_, err := captureOutput(Execute)
-	suite.NoError(err)
+	suite.captureExecution(&os.Stdout)
 
 	info, err := os.Stat(profFile)
-	suite.NoError(err, "Memory profile file should be created")
+	suite.Require().NoError(err, "Memory profile file should be created")
 	suite.Greater(info.Size(), int64(0), "Memory profile should not be empty")
 }
 
@@ -202,81 +227,76 @@ func (suite *RootTestSuite) TestExecute_ShouldPrintError_When_MemProfileCreateFa
 	os.Args = []string{"compactify", "help", "--memprofile", badPath}
 	defer func() { os.Args = oldArgs }()
 
-	oldStderr := os.Stderr
-	r, w, _ := os.Pipe()
-	os.Stderr = w
+	output := suite.captureExecution(&os.Stderr)
 
-	err := Execute()
-
-	w.Close()
-	os.Stderr = oldStderr
-
-	var buf bytes.Buffer
-	_, _ = buf.ReadFrom(r)
-
-	suite.NoError(err)
-	suite.Contains(buf.String(), "Error creating memory profile file")
+	suite.Contains(output, "Error creating memory profile file")
 }
 
 func (suite *RootTestSuite) TestShould_PrintError_When_ConfigFileIsCorrupted() {
 	corruptedContent := "concurrency: [invalid-syntax\ninput: ./fake-dir\n"
 	suite.Require().NoError(os.WriteFile(suite.configName, []byte(corruptedContent), 0644))
 
-	buf := new(bytes.Buffer)
-	suite.rootCmd.SetOut(buf)
-	suite.rootCmd.SetErr(buf)
+	var stdout, stderr bytes.Buffer
+	suite.rootCmd.SetOut(&stdout)
+	suite.rootCmd.SetErr(&stderr)
 
 	suite.rootCmd.SetArgs([]string{"dummy", "--input", "./fake-dir"})
 	err := suite.rootCmd.Execute()
 
-	suite.NoError(err)
-	suite.Contains(buf.String(), "Error reading config file")
-	suite.Contains(buf.String(), "yaml: line 1")
+	suite.Require().NoError(err)
+	suite.Empty(stdout.String())
+	suite.Contains(stderr.String(), "Error reading config file")
+	suite.Contains(stderr.String(), "yaml: line 1")
 }
 
 func (suite *RootTestSuite) TestShould_PrintConfigFile_When_SuccessfullyLoaded() {
-	configContent := "concurrency: 4\ninput: ./fake-dir\n"
+	configContent := "concurrency: 1\ninput: ./fake-dir\n"
 	suite.Require().NoError(os.WriteFile(suite.configName, []byte(configContent), 0644))
 
-	buf := new(bytes.Buffer)
-	suite.rootCmd.SetOut(buf)
-	suite.rootCmd.SetErr(buf)
+	var stdout, stderr bytes.Buffer
+	suite.rootCmd.SetOut(&stdout)
+	suite.rootCmd.SetErr(&stderr)
 
 	suite.rootCmd.SetArgs([]string{"dummy"})
 	err := suite.rootCmd.Execute()
-	suite.NoError(err)
+	suite.Require().NoError(err)
+	suite.Empty(stdout.String())
 
-	output := buf.String()
+	output := stderr.String()
 	suite.Contains(output, "Using config file:")
 	suite.Contains(output, suite.configName)
 }
 
 func (suite *RootTestSuite) TestShould_NotPrintConfigFile_When_NoConfigFileIsUsed() {
-	buf := new(bytes.Buffer)
-	suite.rootCmd.SetOut(buf)
-	suite.rootCmd.SetErr(buf)
+	var stdout, stderr bytes.Buffer
+	suite.rootCmd.SetOut(&stdout)
+	suite.rootCmd.SetErr(&stderr)
 
 	suite.rootCmd.SetArgs([]string{"dummy", "--input", "./fake-dir"})
 	err := suite.rootCmd.Execute()
-	suite.NoError(err)
+	suite.Require().NoError(err)
+	suite.Empty(stdout.String())
 
-	output := buf.String()
+	output := stderr.String()
 	suite.NotContains(output, "Using config file:")
 }
 
-func captureOutput(f func() error) (string, error) {
-	oldStdout := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
+func (suite *RootTestSuite) captureExecution(stream **os.File) string {
+	suite.T().Helper()
+	file, err := os.CreateTemp(suite.T().TempDir(), "output-*")
+	suite.Require().NoError(err)
+	defer file.Close()
 
-	err := f()
+	original := *stream
+	*stream = file
+	defer func() { *stream = original }()
 
-	w.Close()
-	os.Stdout = oldStdout
-
-	var buf bytes.Buffer
-	buf.ReadFrom(r)
-	return buf.String(), err
+	suite.Require().NoError(Execute())
+	_, err = file.Seek(0, io.SeekStart)
+	suite.Require().NoError(err)
+	output, err := io.ReadAll(file)
+	suite.Require().NoError(err)
+	return string(output)
 }
 
 func (suite *RootTestSuite) TestExecute_ShouldFormatVersionWithVPrefix() {
@@ -288,9 +308,7 @@ func (suite *RootTestSuite) TestExecute_ShouldFormatVersionWithVPrefix() {
 	os.Args = []string{"compactify", "--version"}
 	defer func() { os.Args = oldArgs }()
 
-	output, err := captureOutput(Execute)
-
-	suite.NoError(err)
+	output := suite.captureExecution(&os.Stdout)
 	suite.Contains(output, "v2.0.0")
 	suite.NotContains(output, "vv2.0.0")
 }
