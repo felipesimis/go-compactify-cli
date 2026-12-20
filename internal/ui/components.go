@@ -32,10 +32,18 @@ func Info(message string) string {
 	return renderCallout("ℹ️", message, colorInfoBorder, colorInfoText)
 }
 
+type Tone uint8
+
+const (
+	Neutral Tone = iota
+	Positive
+	Warning
+)
+
 type Item struct {
-	Label         string
-	Value         string
-	IsHighlighted bool
+	Label string
+	Value string
+	Tone  Tone
 }
 
 type Panel struct {
@@ -48,11 +56,16 @@ func RenderPanel(p Panel) string {
 
 	lines = append(lines, styleTitle.Render(p.Title))
 	for _, item := range p.Items {
-		valRendered := styleValue.Render(item.Value)
-		if item.IsHighlighted {
-			valRendered = styleHero.Render(item.Value)
+		style := styleValue
+
+		switch item.Tone {
+		case Positive:
+			style = styleHero
+		case Warning:
+			style = styleGrowth
 		}
-		lines = append(lines, styleLabel.Render(item.Label)+valRendered)
+
+		lines = append(lines, styleLabel.Render(item.Label)+style.Render(item.Value))
 	}
 	return lipgloss.NewStyle().Width(30).Render(strings.Join(lines, "\n"))
 }
